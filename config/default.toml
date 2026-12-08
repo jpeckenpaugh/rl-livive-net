@@ -1,0 +1,13 @@
+# Default run settings for LunarLander Policy Lab
+
+[server]
+host = "127.0.0.1"
+port = 8787
+
+[runtime]
+python_min_version = "3.9"
+onnxruntime_web_version = "1.19.2"
+
+[tournament]
+rounds = 10
+modes = ["1v1", "2v2", "4-pilot-cup"]
