@@ -28,6 +28,7 @@ import { initBuild, isBuildOpen } from "./build.js";
 import { loadCustomModels } from "./custom-models.js";
 import { coldBoot, cabinetReset } from "./boot.js";
 import { readAudioPrefs, writeAudioPrefs } from "./audio-prefs.js";
+import "./embed-api.js";
 
 /* ============================================================================
  * MAIN LOOP

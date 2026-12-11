@@ -6,7 +6,8 @@ import { data } from "./data.js";
 import { modelEntry, ensureModelSession, chooseModelActions } from "./models.js";
 import { drawScene } from "./render.js";
 import { readPythonJson } from "./python.js";
-import { isTitleScreen } from "./screens.js";
+import { isTitleScreen, showScreen } from "./screens.js";
+import { emitGameEvent } from "./game-events.js";
 
 const attractCanvas = $("attract-canvas");
 const attractCtx = attractCanvas ? attractCanvas.getContext("2d") : null;
@@ -14,7 +15,14 @@ const attractDemo = {
   running: false, busy: false,
   state: null, prevObservation: null, action: 0, episode: 0,
   accumulator: 0, restartAt: 0, pilotId: "ppo",
+  totalReward: 0, lastOutcome: null,
 };
+
+/* Embed control (INDEX). `forcedPilotId` pins the reel to one pilot while a
+ * requested demo is active; `paused` freezes the idle reel after stopDemo so
+ * the cabinet sits still until a human interacts with it. */
+let forcedPilotId = null;
+let paused = false;
 
 function attractLanderColor() { return data.pilotColors[0]; }
 
@@ -25,6 +33,7 @@ function attractReel() {
   return reel.filter((id) => modelEntry(id));
 }
 function attractPilotForEpisode() {
+  if (forcedPilotId && modelEntry(forcedPilotId)) return forcedPilotId;
   const reel = attractReel();
   if (!reel.length) return "ppo";
   return reel[attractDemo.episode % reel.length];
@@ -54,6 +63,8 @@ async function attractStartEpisode(staticOnly = false) {
     attractDemo.action = 0;
     attractDemo.accumulator = 0;
     attractDemo.restartAt = 0;
+    attractDemo.totalReward = 0;
+    attractDemo.lastOutcome = null;
     updateAttractDemoHud();
     drawScene(attractCanvas, attractCtx, attractDemo.state, attractDemo.action, attractLanderColor());
     hideAttractLoading();
@@ -62,6 +73,12 @@ async function attractStartEpisode(staticOnly = false) {
     // Load the episode's pilot (first-party PPO on the first pass) before it flies.
     await ensureModelSession(attractDemo.pilotId);
     attractDemo.running = true;
+    emitGameEvent("match:start", {
+      mode: "attract",
+      demo: forcedPilotId !== null,
+      pilotId: attractDemo.pilotId,
+      episode: attractDemo.episode,
+    });
   } catch (err) {
     // Attract mode must never surface an error; keep the parked scene and retry later.
     attractDemo.running = false;
@@ -72,8 +89,9 @@ async function attractStartEpisode(staticOnly = false) {
   }
 }
 export async function attractDemoFrame(elapsedMs) {
+  if (paused) return;
   if (!isTitleScreen(state.currentScreenName) || !state.simReady || attractDemo.busy) return;
-  if (prefersReducedMotion()) {
+  if (prefersReducedMotion() && forcedPilotId === null) {
     if (attractDemo.state) return;
     await attractStartEpisode(true);
     return;
@@ -96,11 +114,24 @@ export async function attractDemoFrame(elapsedMs) {
       const result = readPythonJson(`step_json(${action})`);
       attractDemo.prevObservation = before;
       attractDemo.state = result.state;
+      attractDemo.totalReward += Number(result.reward) || 0;
       attractDemo.accumulator = Math.max(0, attractDemo.accumulator - STEP_INTERVAL_MS);
       steps += 1;
       if (result.terminated || result.truncated) {
         attractDemo.running = false;
         attractDemo.restartAt = performance.now() + ATTRACT_RESTART_DELAY_MS;
+        const outcome = result.terminated && Number(result.reward) >= 0 ? "win" : "lose";
+        const detail = {
+          mode: "attract",
+          demo: forcedPilotId !== null,
+          pilotId: attractDemo.pilotId,
+          episode: attractDemo.episode,
+          outcome,
+          score: Math.round(attractDemo.totalReward),
+        };
+        attractDemo.lastOutcome = outcome;
+        emitGameEvent("score", { ...detail });
+        emitGameEvent(outcome, { ...detail });
         break;
       }
     }
@@ -125,5 +156,61 @@ export function rotateAttractTagline(now) {
 export function resetAttractDemo() {
   attractDemo.running = false;
   attractDemo.restartAt = 0;
+  attractDemo.totalReward = 0;
+  attractDemo.lastOutcome = null;
   state.attractTaglineAt = 0;
+  forcedPilotId = null;
+  paused = false;
 }
+
+/* ------------------------------------------------------------------ Embed API
+ * INDEX asks the cabinet to fly a demo on its own. This reuses the existing
+ * attract-mode physics/ONNX loop: no extra model, no injected inputs, and the
+ * cabinet's own keyboard/pointer handlers still work the moment a human moves.
+ * The demo is pinned to the first catalog pilot (PPO by default) so it never
+ * pays the cost of loading a contender mid-reel. */
+export async function startAttractDemo(pilotId) {
+  const pilot = (pilotId && modelEntry(pilotId) ? pilotId : null)
+    || (state.catalog[0] && state.catalog[0].id)
+    || "ppo";
+  paused = false;
+  forcedPilotId = pilot;
+  attractDemo.restartAt = 0;
+  attractDemo.running = false;
+  attractDemo.totalReward = 0;
+  attractDemo.lastOutcome = null;
+  if (state.currentScreenName !== "attract") showScreen("attract");
+  await attractStartEpisode();
+  if (!attractDemo.running) throw new Error("attract demo did not start");
+  return { pilotId: pilot, episode: attractDemo.episode };
+}
+
+/* Freeze the reel where it is. A human keypress/pointerdown clears the pause
+ * through resumeAttractDemo() in the embed wiring. */
+export function pauseAttractDemo() {
+  paused = true;
+  forcedPilotId = null;
+  attractDemo.running = false;
+  attractDemo.busy = false;
+  attractDemo.restartAt = 0;
+}
+
+export function resumeAttractDemo() {
+  paused = false;
+  attractDemo.restartAt = 0;
+}
+
+export function isAttractPaused() { return paused; }
+
+export function attractDemoState() {
+  return {
+    running: attractDemo.running,
+    paused,
+    demo: forcedPilotId !== null,
+    pilotId: attractDemo.pilotId,
+    episode: attractDemo.episode,
+    score: Math.round(attractDemo.totalReward),
+    lastOutcome: attractDemo.lastOutcome,
+  };
+}
+
