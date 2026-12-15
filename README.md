@@ -64,6 +64,8 @@ node --test tests/*.test.mjs
 | Doc | Contents |
 | --- | --- |
 | [Development](docs/development.md) | local macOS launcher, browser build, test command, project layout |
+| [Policy evaluation](docs/policy-eval.md) | offline ONNX pilot vs seeded random baseline, observation scaling, provenance, results |
+| [CI evidence](docs/ci-evidence.md) | Actions run, Node version, and test totals for the scored commit |
 | [Announcer copy](docs/announcer-copy-v2.md) | contextual commentary grammar, clip catalog, voice rules |
 
 ## Project layout

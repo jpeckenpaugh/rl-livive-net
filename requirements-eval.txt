@@ -1,0 +1,6 @@
+# Offline policy evaluation only (tools/evaluate_pilots.py).
+# Uses the bundled pure-Python PyPyBox2D wheel; pygame, torch and
+# stable-baselines3 are not required for evaluation.
+numpy>=1.24,<3
+onnxruntime==1.19.2
+./third_party/wheels/pypybox2d-2.1.post331-py3-none-any.whl
